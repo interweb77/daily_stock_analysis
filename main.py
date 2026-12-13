@@ -2029,6 +2029,73 @@ def _build_schedule_times_provider(default_schedule_time: str):
     return _provider
 
 
+def _commit_daily_report_to_repo() -> None:
+    """GitHub Actions 실행 시 생성된 리포트를 reports/YYYY-MM-DD.md로 커밋·푸시한다.
+
+    텔레그램 전송 이후 단계에서만 호출되며, 실패해도 예외를 올리지 않는다.
+    로컬 실행에서는 동작하지 않는다.
+    """
+    import os
+    import re
+    import subprocess
+    from datetime import datetime
+    from pathlib import Path
+    from zoneinfo import ZoneInfo
+
+    if os.getenv("GITHUB_ACTIONS") != "true":
+        return
+    try:
+        reports_dir = Path(__file__).resolve().parent / "reports"
+        if not reports_dir.is_dir():
+            logger.warning("[ReportCommit] reports/ 디렉터리 없음 — 건너뜀")
+            return
+        date_str = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+        target = reports_dir / f"{date_str}.md"
+        dated = re.compile(r"^\d{4}-\d{2}-\d{2}\.md$")
+        sources = sorted(
+            p for p in reports_dir.rglob("*")
+            if p.is_file() and p.suffix.lower() in {".md", ".txt"}
+            and p != target and not dated.match(p.name)
+        )
+        if not sources:
+            logger.warning("[ReportCommit] 생성된 리포트 파일 없음 — 건너뜀")
+            return
+        parts = []
+        for p in sources:
+            parts.append(f"<!-- source: {p.relative_to(reports_dir.parent)} -->")
+            parts.append(p.read_text(encoding="utf-8", errors="replace"))
+        target.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+
+        def git(*args, check=True):
+            return subprocess.run(
+                ["git", *args], cwd=reports_dir.parent,
+                capture_output=True, text=True, timeout=120, check=check,
+            )
+
+        git("config", "user.name", "github-actions[bot]")
+        git("config", "user.email",
+            "41898282+github-actions[bot]@users.noreply.github.com")
+        git("add", "-f", str(target.relative_to(reports_dir.parent)))
+        if git("diff", "--cached", "--quiet", check=False).returncode == 0:
+            logger.info("[ReportCommit] 변경 없음 — 커밋 생략")
+            return
+        git("commit", "-m", f"report: daily stock analysis {date_str}")
+        branch = os.getenv("GITHUB_REF_NAME") or "main"
+        for attempt in range(1, 4):
+            push = git("push", "origin", f"HEAD:{branch}", check=False)
+            if push.returncode == 0:
+                logger.info("[ReportCommit] reports/%s.md 커밋·푸시 완료", date_str)
+                return
+            logger.warning(
+                "[ReportCommit] 푸시 실패 (%d/3): %s",
+                attempt, (push.stderr or push.stdout).strip()[-500:],
+            )
+            git("pull", "--rebase", "origin", branch, check=False)
+        logger.error("[ReportCommit] 리포트 푸시 최종 실패")
+    except Exception as exc:  # 리포트 커밋 실패가 분석 결과를 깨면 안 된다
+        logger.warning("[ReportCommit] 실패(무시): %s", exc)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """
     主入口函数
@@ -2551,6 +2618,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             logger.info("Configured not to run analysis immediately (RUN_IMMEDIATELY=false)")
 
+        _commit_daily_report_to_repo()
         logger.info("\nProgram execution completed")
 
         # 如果启用了服务且是非定时任务模式，保持程序运行
