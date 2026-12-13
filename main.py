@@ -120,7 +120,11 @@ setup_env()
 # [USFocus] GitHub Actions 일일 리포트를 미국장 위주로 고정 (2026-12-13 사용자 지시).
 # STOCK_LIST 등은 GitHub Variables/Secrets에 있어 여기서 오버라이드한다.
 # 로컬 실행에는 영향 없음. 되돌리려면 이 블록을 삭제하면 된다.
-if os.getenv("GITHUB_ACTIONS") == "true":
+if (
+    os.getenv("GITHUB_ACTIONS") == "true"
+    and os.getenv("GITHUB_WORKFLOW") != "CI"
+    and os.getenv("GITHUB_EVENT_NAME") in ("schedule", "workflow_dispatch")
+):
     os.environ["STOCK_LIST"] = (
         "QQQ,SPY,NVDA,AMD,AVGO,MU,LRCX,TQQQ,SOXS,RIOT,CLSK,ANT,"
         "MSTR,COIN,MARA,SMCI,ORCL,PLTR,TSLA,AAPL,MSFT,META,AMZN,GOOGL"
@@ -2054,12 +2058,16 @@ def _commit_daily_report_to_repo() -> None:
     from pathlib import Path
     from zoneinfo import ZoneInfo
 
-    if os.getenv("GITHUB_ACTIONS") != "true":
+    if not (
+        os.getenv("GITHUB_ACTIONS") == "true"
+        and os.getenv("GITHUB_WORKFLOW") != "CI"
+        and os.getenv("GITHUB_EVENT_NAME") in ("schedule", "workflow_dispatch")
+    ):
         return
     try:
         reports_dir = Path(__file__).resolve().parent / "reports"
         if not reports_dir.is_dir():
-            logger.warning("[ReportCommit] reports/ 디렉터리 없음 — 건너뜀")
+            logger.warning("[ReportCommit] reports/ directory missing - skipping")
             return
         date_str = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
         target = reports_dir / f"{date_str}.md"
@@ -2070,7 +2078,7 @@ def _commit_daily_report_to_repo() -> None:
             and p != target and not dated.match(p.name)
         )
         if not sources:
-            logger.warning("[ReportCommit] 생성된 리포트 파일 없음 — 건너뜀")
+            logger.warning("[ReportCommit] no generated report files - skipping")
             return
         parts = []
         for p in sources:
@@ -2089,23 +2097,23 @@ def _commit_daily_report_to_repo() -> None:
             "41898282+github-actions[bot]@users.noreply.github.com")
         git("add", "-f", str(target.relative_to(reports_dir.parent)))
         if git("diff", "--cached", "--quiet", check=False).returncode == 0:
-            logger.info("[ReportCommit] 변경 없음 — 커밋 생략")
+            logger.info("[ReportCommit] no changes - skipping commit")
             return
         git("commit", "-m", f"report: daily stock analysis {date_str}")
         branch = os.getenv("GITHUB_REF_NAME") or "main"
         for attempt in range(1, 4):
             push = git("push", "origin", f"HEAD:{branch}", check=False)
             if push.returncode == 0:
-                logger.info("[ReportCommit] reports/%s.md 커밋·푸시 완료", date_str)
+                logger.info("[ReportCommit] reports/%s.md committed and pushed", date_str)
                 return
             logger.warning(
-                "[ReportCommit] 푸시 실패 (%d/3): %s",
+                "[ReportCommit] push failed (%d/3): %s",
                 attempt, (push.stderr or push.stdout).strip()[-500:],
             )
             git("pull", "--rebase", "origin", branch, check=False)
-        logger.error("[ReportCommit] 리포트 푸시 최종 실패")
+        logger.error("[ReportCommit] report push failed after retries")
     except Exception as exc:  # 리포트 커밋 실패가 분석 결과를 깨면 안 된다
-        logger.warning("[ReportCommit] 실패(무시): %s", exc)
+        logger.warning("[ReportCommit] failed (ignored): %s", exc)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
