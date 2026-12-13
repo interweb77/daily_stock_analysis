@@ -117,6 +117,18 @@ capture_desktop_runtime_auth()
 _INITIAL_PROCESS_ENV = dict(os.environ)
 setup_env()
 
+# [USFocus] GitHub Actions 일일 리포트를 미국장 위주로 고정 (2026-12-13 사용자 지시).
+# STOCK_LIST 등은 GitHub Variables/Secrets에 있어 여기서 오버라이드한다.
+# 로컬 실행에는 영향 없음. 되돌리려면 이 블록을 삭제하면 된다.
+if os.getenv("GITHUB_ACTIONS") == "true":
+    os.environ["STOCK_LIST"] = (
+        "QQQ,SPY,NVDA,AMD,AVGO,MU,LRCX,TQQQ,SOXS,RIOT,CLSK,ANT,"
+        "MSTR,COIN,MARA,SMCI,ORCL,PLTR,TSLA,AAPL,MSFT,META,AMZN,GOOGL"
+    )
+    os.environ["MARKET_REVIEW_REGION"] = "us"
+    os.environ["REPORT_LANGUAGE"] = "ko"
+    print("[USFocus] STOCK_LIST/MARKET_REVIEW_REGION=us/REPORT_LANGUAGE=ko 적용")
+
 # 代理配置 - 通过 USE_PROXY 环境变量控制，默认关闭
 # GitHub Actions 环境自动跳过代理配置
 if os.getenv("GITHUB_ACTIONS") != "true" and os.getenv("USE_PROXY", "false").lower() == "true":
